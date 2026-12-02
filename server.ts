@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { createClient } from '@supabase/supabase-js';
 import { createServer as createViteServer } from 'vite';
 import { processInboundMessage } from './server/assistantEngine.ts';
 import { workspaceStore } from './server/store.ts';
@@ -10,7 +11,23 @@ import { FaqCategory, ProductItem } from './src/types/assistant.ts';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const supabaseUrl = process.env.VITE_SUPABASE_URL;
+const supabasePublishableKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY;
+const authClient = supabaseUrl && supabasePublishableKey
+  ? createClient(supabaseUrl, supabasePublishableKey, {
+      auth: { autoRefreshToken: false, detectSessionInUrl: false, persistSession: false },
+    })
+  : null;
+
+function asyncRoute(
+  handler: (req: express.Request, res: express.Response) => Promise<void>
+): express.RequestHandler {
+  return (req, res, next) => {
+    void handler(req, res).catch(next);
+  };
+}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -79,6 +96,11 @@ async function dispatchWhatsAppOutbound(toPhone: string, bodyText: string): Prom
 }
 
 async function startServer() {
+  if (!supabaseUrl || !supabasePublishableKey || !supabaseSecretKey) {
+    throw new Error('Set VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY before starting the server.');
+  }
+  await workspaceStore.connectSupabase(supabaseUrl, supabaseSecretKey);
+
   const app = express();
 
   // Capture raw body for HMAC-SHA256 webhook signature verification
@@ -96,19 +118,53 @@ async function startServer() {
     res.json({ ok: true, service: 'kestrel-whatsapp-desk' });
   });
 
+  app.use('/api', async (req, res, next) => {
+    const requestPath = req.originalUrl.split('?')[0];
+    if (requestPath === '/api/health' || requestPath === '/api/whatsapp/webhook') {
+      next();
+      return;
+    }
+
+    if (!authClient) {
+      res.status(503).json({ error: 'Supabase authentication is not configured on the server.' });
+      return;
+    }
+
+    const authorization = req.get('authorization');
+    const accessToken = authorization?.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length)
+      : '';
+    if (!accessToken) {
+      res.status(401).json({ error: 'A valid signed-in session is required.' });
+      return;
+    }
+
+    try {
+      const { data, error } = await authClient.auth.getUser(accessToken);
+      if (error || !data.user) {
+        res.status(401).json({ error: 'Your sign-in session is invalid or expired.' });
+        return;
+      }
+      next();
+    } catch (error) {
+      console.error('Supabase access-token validation failed:', error);
+      res.status(503).json({ error: 'Unable to validate your sign-in session right now.' });
+    }
+  });
+
   // Get full workspace state
   app.get('/api/state', (_req, res) => {
     res.json(workspaceStore.getState());
   });
 
   // Reset simulator thread
-  app.post('/api/simulator/reset', (_req, res) => {
-    const state = workspaceStore.resetSimulatorThread();
+  app.post('/api/simulator/reset', asyncRoute(async (_req, res) => {
+    const state = await workspaceStore.resetSimulatorThread();
     res.json(state);
-  });
+  }));
 
   // Simulator inbound message
-  app.post('/api/simulator/message', async (req, res) => {
+  app.post('/api/simulator/message', asyncRoute(async (req, res) => {
     try {
       const { threadId, text, useAi } = req.body as {
         threadId?: string;
@@ -144,13 +200,17 @@ async function startServer() {
         summary: message,
         payloadPreview: JSON.stringify({ error: message }),
       });
-      workspaceStore.commit();
+      try {
+        await workspaceStore.commit();
+      } catch (persistError) {
+        console.error('Failed to persist simulator error state:', persistError);
+      }
       res.status(500).json({ error: message, state: workspaceStore.getState() });
     }
-  });
+  }));
 
   // Human handoff takeover, return to bot, or human agent reply
-  app.post('/api/threads/:id/handoff', async (req, res) => {
+  app.post('/api/threads/:id/handoff', asyncRoute(async (req, res) => {
     const { id } = req.params;
     const { action, messageText } = req.body as {
       action?: 'takeover' | 'return_to_bot' | 'reply';
@@ -174,7 +234,7 @@ async function startServer() {
         summary: `Blocked human reply to opted-out contact ${thread.customerPhone}`,
         payloadPreview: JSON.stringify({ threadId: id, reason: 'OPTED_OUT' }),
       });
-      workspaceStore.commit();
+      await workspaceStore.commit();
       res.status(403).json({
         error: 'Contact has opted out (STOP). Sending outbound messages is blocked by WhatsApp consent policy.',
         state: workspaceStore.getState(),
@@ -239,12 +299,12 @@ async function startServer() {
       return;
     }
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.json({ state: workspaceStore.getState() });
-  });
+  }));
 
   // Confirm or decline an order/booking/enquiry request
-  app.post('/api/requests/:id/decision', async (req, res) => {
+  app.post('/api/requests/:id/decision', asyncRoute(async (req, res) => {
     const { id } = req.params;
     const { decision, note } = req.body as {
       decision?: 'confirmed' | 'declined';
@@ -301,12 +361,12 @@ async function startServer() {
       payloadPreview: JSON.stringify({ requestId: request.id, decision, note: request.confirmationNote }),
     });
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.json({ state: workspaceStore.getState() });
-  });
+  }));
 
   // Create or update FAQs
-  app.post('/api/faqs', (req, res) => {
+  app.post('/api/faqs', asyncRoute(async (req, res) => {
     const { category, question, keywords, approvedAnswer, approved } = req.body as {
       category?: FaqCategory;
       question?: string;
@@ -331,11 +391,11 @@ async function startServer() {
       updatedAt: new Date().toISOString(),
     });
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.status(201).json({ state: workspaceStore.getState() });
-  });
+  }));
 
-  app.patch('/api/faqs/:id', (req, res) => {
+  app.patch('/api/faqs/:id', asyncRoute(async (req, res) => {
     const { id } = req.params;
     const { approved, approvedAnswer, question } = req.body as {
       approved?: boolean;
@@ -355,12 +415,12 @@ async function startServer() {
     if (typeof question === 'string' && question.trim()) faq.question = question.trim();
     faq.updatedAt = new Date().toISOString();
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.json({ state: workspaceStore.getState() });
-  });
+  }));
 
   // Add or toggle product availability
-  app.post('/api/products', (req, res) => {
+  app.post('/api/products', asyncRoute(async (req, res) => {
     const { name, category, price, unit, description, leadTime, allergens } = req.body as Partial<ProductItem>;
     if (!name?.trim() || typeof price !== 'number' || price <= 0) {
       res.status(400).json({ error: 'Valid product name and positive price are required.' });
@@ -378,11 +438,11 @@ async function startServer() {
       allergens: allergens?.trim() || 'Ask staff for allergen details',
       available: true,
     });
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.status(201).json({ state: workspaceStore.getState() });
-  });
+  }));
 
-  app.patch('/api/products/:id', (req, res) => {
+  app.patch('/api/products/:id', asyncRoute(async (req, res) => {
     const { id } = req.params;
     const { available } = req.body as { available?: boolean };
     const raw = workspaceStore.getRawState();
@@ -392,12 +452,12 @@ async function startServer() {
       return;
     }
     if (typeof available === 'boolean') prod.available = available;
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.json({ state: workspaceStore.getState() });
-  });
+  }));
 
   // Meta WhatsApp Cloud API Webhook Verification (GET)
-  app.get('/api/whatsapp/webhook', (req, res) => {
+  app.get('/api/whatsapp/webhook', asyncRoute(async (req, res) => {
     const mode = req.query['hub.mode'];
     const token = req.query['hub.verify_token'];
     const challenge = req.query['hub.challenge'];
@@ -416,7 +476,7 @@ async function startServer() {
         summary: 'Meta WhatsApp Cloud API webhook verification challenge succeeded',
         payloadPreview: JSON.stringify({ mode, challengeLength: challenge.length }),
       });
-      workspaceStore.commit();
+      await workspaceStore.commit();
       res.status(200).send(challenge);
       return;
     }
@@ -431,12 +491,12 @@ async function startServer() {
       summary: 'Rejected webhook verification challenge (invalid verify_token or hub.mode)',
       payloadPreview: JSON.stringify({ mode }),
     });
-    workspaceStore.commit();
+    await workspaceStore.commit();
     res.status(403).json({ error: 'Forbidden: verify token mismatch.' });
-  });
+  }));
 
   // Meta WhatsApp Cloud API Inbound Webhook (POST)
-  app.post('/api/whatsapp/webhook', async (req, res) => {
+  app.post('/api/whatsapp/webhook', asyncRoute(async (req, res) => {
     const raw = workspaceStore.getRawState();
     const appSecret = process.env.WHATSAPP_APP_SECRET;
     const sigHeader = req.header('X-Hub-Signature-256');
@@ -456,7 +516,7 @@ async function startServer() {
           summary: 'Rejected inbound webhook: X-Hub-Signature-256 HMAC verification failed',
           payloadPreview: JSON.stringify({ hasSignatureHeader: Boolean(sigHeader) }),
         });
-        workspaceStore.commit();
+        await workspaceStore.commit();
         res.status(401).json({ error: 'Invalid X-Hub-Signature-256 header.' });
         return;
       }
@@ -471,7 +531,7 @@ async function startServer() {
         summary: 'Sandbox test: Rejected malformed X-Hub-Signature-256 HMAC header',
         payloadPreview: JSON.stringify({ signatureHeader: sigHeader }),
       });
-      workspaceStore.commit();
+      await workspaceStore.commit();
       res.status(401).json({ error: 'Invalid X-Hub-Signature-256 header.' });
       return;
     }
@@ -498,7 +558,7 @@ async function startServer() {
         summary: 'Malformed Meta WhatsApp Cloud API payload (expected whatsapp_business_account object)',
         payloadPreview: JSON.stringify(body).slice(0, 200),
       });
-      workspaceStore.commit();
+      await workspaceStore.commit();
       res.status(400).json({ error: 'Expected Meta whatsapp_business_account webhook payload.' });
       return;
     }
@@ -544,12 +604,12 @@ async function startServer() {
       }
     }
 
-    workspaceStore.commit();
-    res.status(200).json({ received: true, processed, state: workspaceStore.getState() });
-  });
+    await workspaceStore.commit();
+    res.status(200).json({ received: true, processed });
+  }));
 
   // Sandbox Webhook Tester helper (signs payload server-side if WHATSAPP_APP_SECRET exists)
-  app.post('/api/whatsapp/sandbox-test', async (req, res) => {
+  app.post('/api/whatsapp/sandbox-test', asyncRoute(async (req, res) => {
     const { fromPhone, contactName, messageBody, simulateInvalidSignature } = req.body as {
       fromPhone?: string;
       contactName?: string;
@@ -619,6 +679,13 @@ async function startServer() {
       responseBody: data,
       state: workspaceStore.getState(),
     });
+  }));
+
+  app.use('/api', (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled API request error:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'The request could not be completed.' });
+    }
   });
 
   // Vite middleware in development, static dist in production
@@ -641,4 +708,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((error: unknown) => {
+  console.error('Failed to start Kestrel WhatsApp Desk:', error);
+  process.exitCode = 1;
+});

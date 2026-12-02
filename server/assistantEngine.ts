@@ -399,7 +399,7 @@ export async function processInboundMessage(params: {
         summary: `Customer ${thread.customerPhone} re-opted in via "${cleanText}"`,
         payloadPreview: JSON.stringify({ phone: thread.customerPhone, action: 'OPT_IN' }),
       });
-      workspaceStore.commit();
+      await workspaceStore.commit();
       return { thread, outboundMessage: reply };
     }
 
@@ -413,7 +413,7 @@ export async function processInboundMessage(params: {
       summary: `Suppressed automated reply to opted-out contact ${thread.customerPhone} (WhatsApp consent policy)`,
       payloadPreview: JSON.stringify({ phone: thread.customerPhone, reason: 'OPTED_OUT' }),
     });
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, blockedByOptOut: true };
   }
 
@@ -451,7 +451,7 @@ export async function processInboundMessage(params: {
       payloadPreview: JSON.stringify({ phone: thread.customerPhone, keyword: cleanText }),
     });
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: reply };
   }
 
@@ -466,7 +466,7 @@ export async function processInboundMessage(params: {
       deliveryStatus: 'delivered',
     };
     thread.messages.push(sysNote);
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: sysNote };
   }
 
@@ -496,7 +496,7 @@ export async function processInboundMessage(params: {
       payloadPreview: JSON.stringify({ threadId: thread.id, status: thread.status }),
     });
 
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: handoffMsg };
   }
 
@@ -505,7 +505,7 @@ export async function processInboundMessage(params: {
     const stepReply = advanceGuidedJourney(thread, cleanText);
     if (stepReply) {
       thread.messages.push(stepReply);
-      workspaceStore.commit();
+      await workspaceStore.commit();
       return { thread, outboundMessage: stepReply };
     }
   }
@@ -530,7 +530,7 @@ export async function processInboundMessage(params: {
       const stepReply = advanceGuidedJourney(thread, cleanText);
       if (stepReply) {
         thread.messages.push(stepReply);
-        workspaceStore.commit();
+        await workspaceStore.commit();
         return { thread, outboundMessage: stepReply };
       }
     }
@@ -547,7 +547,7 @@ export async function processInboundMessage(params: {
       deliveryStatus: 'read',
     };
     thread.messages.push(reply);
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: reply };
   }
 
@@ -564,7 +564,7 @@ export async function processInboundMessage(params: {
     const stepReply = advanceGuidedJourney(thread, 'Weekend Pour-Over & Fermentation Table');
     if (stepReply) {
       thread.messages.push(stepReply);
-      workspaceStore.commit();
+      await workspaceStore.commit();
       return { thread, outboundMessage: stepReply };
     }
   }
@@ -582,7 +582,7 @@ export async function processInboundMessage(params: {
       deliveryStatus: 'read',
     };
     thread.messages.push(replyMsg);
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: replyMsg };
   }
 
@@ -611,7 +611,7 @@ export async function processInboundMessage(params: {
       deliveryStatus: 'read',
     };
     thread.messages.push(replyMsg);
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: replyMsg };
   }
 
@@ -627,7 +627,7 @@ export async function processInboundMessage(params: {
       deliveryStatus: 'read',
     };
     thread.messages.push(replyMsg);
-    workspaceStore.commit();
+    await workspaceStore.commit();
     return { thread, outboundMessage: replyMsg };
   }
 
@@ -642,6 +642,6 @@ export async function processInboundMessage(params: {
     deliveryStatus: 'read',
   };
   thread.messages.push(fallbackMsg);
-  workspaceStore.commit();
+  await workspaceStore.commit();
   return { thread, outboundMessage: fallbackMsg };
 }

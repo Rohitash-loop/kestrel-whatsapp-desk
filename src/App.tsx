@@ -1,14 +1,21 @@
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { AuthScreen } from './components/AuthScreen';
 import { ComplianceView } from './components/ComplianceView';
 import { InboxView } from './components/InboxView';
 import { JourneysApiView } from './components/JourneysApiView';
 import { KnowledgeView } from './components/KnowledgeView';
 import { SimulatorView } from './components/SimulatorView';
 import { TopBar, WorkspaceTab } from './components/TopBar';
+import { apiFetch, isSupabaseConfigured, supabase } from './lib/supabase';
 import { FaqCategory, ProductItem, WorkspaceState } from './types/assistant';
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -26,10 +33,49 @@ export default function App() {
     }, 3500);
   }, []);
 
+  useEffect(() => {
+    const client = supabase;
+    if (!client) {
+      setAuthReady(true);
+      return;
+    }
+
+    let active = true;
+    const loadSession = async () => {
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!active) return;
+        if (error) {
+          setAuthError(error.message);
+        } else {
+          setSession(data.session);
+        }
+      } catch (error) {
+        if (active) {
+          setAuthError(error instanceof Error ? error.message : 'Unable to restore your sign-in session.');
+        }
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    };
+
+    void loadSession();
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, nextSession) => {
+      setSession(nextSession);
+      setPasswordRecovery(event === 'PASSWORD_RECOVERY');
+      setAuthError(null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
   const fetchState = useCallback(async () => {
     try {
       setLoadError(null);
-      const res = await fetch('/api/state');
+      const res = await apiFetch('/api/state');
       if (!res.ok) throw new Error(`Failed to load workspace (${res.status})`);
       const data = (await res.json()) as WorkspaceState;
       setWorkspace(data);
@@ -41,14 +87,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchState();
-  }, [fetchState]);
+    if (session) {
+      fetchState();
+    }
+  }, [fetchState, session]);
 
   const handleSendMessage = useCallback(async (text: string, useAi: boolean) => {
     setSending(true);
     setSimError(null);
     try {
-      const res = await fetch('/api/simulator/message', {
+      const res = await apiFetch('/api/simulator/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ threadId: 'thread-sim-live', text, useAi }),
@@ -71,7 +119,7 @@ export default function App() {
     setSending(true);
     setSimError(null);
     try {
-      const res = await fetch('/api/simulator/reset', { method: 'POST' });
+      const res = await apiFetch('/api/simulator/reset', { method: 'POST' });
       const data = (await res.json()) as WorkspaceState;
       setWorkspace(data);
       showToast('Simulator conversation reset to initial state.');
@@ -92,7 +140,7 @@ export default function App() {
       action: 'takeover' | 'return_to_bot' | 'reply',
       messageText?: string
     ) => {
-      const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/handoff`, {
+      const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/handoff`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, messageText }),
@@ -112,7 +160,7 @@ export default function App() {
 
   const handleRequestDecision = useCallback(
     async (requestId: string, decision: 'confirmed' | 'declined', note?: string) => {
-      const res = await fetch(`/api/requests/${encodeURIComponent(requestId)}/decision`, {
+      const res = await apiFetch(`/api/requests/${encodeURIComponent(requestId)}/decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision, note }),
@@ -134,7 +182,7 @@ export default function App() {
 
   const handleToggleFaqApproval = useCallback(
     async (faqId: string, approved: boolean) => {
-      const res = await fetch(`/api/faqs/${encodeURIComponent(faqId)}`, {
+      const res = await apiFetch(`/api/faqs/${encodeURIComponent(faqId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approved }),
@@ -154,7 +202,7 @@ export default function App() {
       keywords: string[];
       approved: boolean;
     }) => {
-      const res = await fetch('/api/faqs', {
+      const res = await apiFetch('/api/faqs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -168,7 +216,7 @@ export default function App() {
 
   const handleToggleProductAvailability = useCallback(
     async (productId: string, available: boolean) => {
-      const res = await fetch(`/api/products/${encodeURIComponent(productId)}`, {
+      const res = await apiFetch(`/api/products/${encodeURIComponent(productId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ available }),
@@ -182,7 +230,7 @@ export default function App() {
 
   const handleAddProduct = useCallback(
     async (payload: Omit<ProductItem, 'id' | 'available'>) => {
-      const res = await fetch('/api/products', {
+      const res = await apiFetch('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -193,6 +241,41 @@ export default function App() {
     },
     [showToast]
   );
+
+  if (!isSupabaseConfigured) {
+    return (
+      <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
+        <div className="bg-white border border-red-200 rounded-xl p-6 max-w-md text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-red-700 mx-auto" />
+          <h1 className="text-lg font-semibold text-slate-900">Supabase Setup Required</h1>
+          <p className="text-sm text-slate-600">
+            Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the local environment, then restart the app.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6 text-sm text-slate-600">
+        Restoring sign-in session...
+      </div>
+    );
+  }
+
+  if (!session || passwordRecovery) {
+    return (
+      <>
+        {authError && (
+          <p role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-10 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-800">
+            {authError}
+          </p>
+        )}
+        <AuthScreen initialMode={passwordRecovery ? 'update_password' : 'sign_in'} />
+      </>
+    );
+  }
 
   if (loading) {
     return (
@@ -239,6 +322,12 @@ export default function App() {
         onRunPortfolioDemo={handleRunPortfolioDemo}
         pendingCount={pendingCount}
         handoffCount={handoffCount}
+        userEmail={session.user.email}
+        onSignOut={async () => {
+          if (!supabase) return;
+          const { error } = await supabase.auth.signOut();
+          if (error) showToast(error.message);
+        }}
       />
 
       {toast && (

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { WorkspaceState } from '../src/types/assistant.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -312,9 +313,46 @@ export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
 
 export class WorkspaceStore {
   private state: Omit<WorkspaceState, 'capabilities'>;
+  private databaseClient: SupabaseClient | null = null;
 
   constructor() {
     this.state = this.loadFromDisk();
+  }
+
+  public async connectSupabase(url: string, secretKey: string): Promise<void> {
+    this.databaseClient = createClient(url, secretKey, {
+      auth: { autoRefreshToken: false, detectSessionInUrl: false, persistSession: false },
+    });
+
+    const { data, error } = await this.databaseClient
+      .from('workspace_state')
+      .select('state')
+      .eq('id', 'default')
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to load workspace from Supabase: ${error.message}`);
+    }
+
+    if (data) {
+      const state = data.state as Omit<WorkspaceState, 'capabilities'>;
+      if (
+        !state?.business ||
+        !Array.isArray(state.products) ||
+        !Array.isArray(state.faqs) ||
+        !Array.isArray(state.threads) ||
+        !Array.isArray(state.requests) ||
+        !Array.isArray(state.optOuts) ||
+        !Array.isArray(state.logs)
+      ) {
+        throw new Error('The saved Supabase workspace state is malformed.');
+      }
+      this.state = state;
+      this.saveToDisk(this.state);
+      return;
+    }
+
+    await this.persistToSupabase();
   }
 
   private loadFromDisk(): Omit<WorkspaceState, 'capabilities'> {
@@ -364,11 +402,33 @@ export class WorkspaceStore {
     return this.state;
   }
 
-  public commit(): void {
+  public async commit(): Promise<void> {
     this.saveToDisk(this.state);
+    await this.persistToSupabase();
   }
 
-  public resetSimulatorThread(): WorkspaceState {
+  private async persistToSupabase(): Promise<void> {
+    if (!this.databaseClient) {
+      throw new Error('Supabase workspace persistence has not been initialized.');
+    }
+
+    const { error } = await this.databaseClient
+      .from('workspace_state')
+      .upsert(
+        {
+          id: 'default',
+          state: this.state,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+
+    if (error) {
+      throw new Error(`Failed to save workspace to Supabase: ${error.message}`);
+    }
+  }
+
+  public async resetSimulatorThread(): Promise<WorkspaceState> {
     const seed = createInitialSeedState();
     const freshSim = seed.threads.find((t) => t.id === 'thread-sim-live')!;
     const idx = this.state.threads.findIndex((t) => t.id === 'thread-sim-live');
@@ -379,7 +439,7 @@ export class WorkspaceStore {
     }
     // Remove opt-out if Elena Vance opted out during an earlier simulation run
     this.state.optOuts = this.state.optOuts.filter((o) => o.phone !== freshSim.customerPhone);
-    this.commit();
+    await this.commit();
     return this.getState();
   }
 }

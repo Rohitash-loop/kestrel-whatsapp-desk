@@ -1,5 +1,6 @@
 import { ArrowRight, CheckCircle2, Code2, Send, ShieldAlert } from 'lucide-react';
 import { FormEvent, useState } from 'react';
+import { apiFetch } from '../lib/supabase';
 import { WorkspaceState } from '../types/assistant';
 
 interface JourneysApiViewProps {
@@ -60,7 +61,7 @@ export function JourneysApiView({ workspace, onRefreshState }: JourneysApiViewPr
     e.preventDefault();
     setTesting(true);
     try {
-      const resp = await fetch('/api/whatsapp/sandbox-test', {
+      const resp = await apiFetch('/api/whatsapp/sandbox-test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

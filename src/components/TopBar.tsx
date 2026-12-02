@@ -9,6 +9,8 @@ interface TopBarProps {
   onRunPortfolioDemo: () => void;
   pendingCount: number;
   handoffCount: number;
+  userEmail?: string;
+  onSignOut: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
@@ -25,6 +27,8 @@ export function TopBar({
   onRunPortfolioDemo,
   pendingCount,
   handoffCount,
+  userEmail,
+  onSignOut,
 }: TopBarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -74,12 +78,21 @@ export function TopBar({
 
         {/* Zone 3: 1 primary action */}
         <div className="flex items-center gap-3 shrink-0">
+          <span className="hidden xl:inline max-w-48 truncate text-xs text-slate-500">{userEmail}</span>
           <button
             type="button"
             onClick={onRunPortfolioDemo}
             className="hidden sm:inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
           >
             Run Portfolio Demo
+          </button>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="hidden sm:inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            Sign out
           </button>
 
           <button
@@ -126,6 +139,16 @@ export function TopBar({
             className="w-full mt-2 px-4 py-2.5 text-sm font-medium text-white bg-emerald-800 rounded-lg"
           >
             Run Portfolio Demo
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSignOut();
+              setMobileOpen(false);
+            }}
+            className="w-full px-4 py-2.5 text-sm font-medium text-slate-700 border border-slate-300 rounded-lg"
+          >
+            Sign out
           </button>
         </div>
       )}
