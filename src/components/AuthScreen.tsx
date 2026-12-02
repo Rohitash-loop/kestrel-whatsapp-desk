@@ -1,6 +1,8 @@
 import { FormEvent, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
+const authRedirectUrl = import.meta.env.VITE_APP_URL || window.location.origin;
+
 type AuthMode = 'sign_in' | 'sign_up' | 'reset_password' | 'update_password';
 
 interface AuthScreenProps {
@@ -33,7 +35,7 @@ export function AuthScreen({ initialMode = 'sign_in' }: AuthScreenProps) {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          options: { emailRedirectTo: authRedirectUrl },
         });
         if (error) throw error;
         if (!data.session) {
@@ -41,7 +43,7 @@ export function AuthScreen({ initialMode = 'sign_in' }: AuthScreenProps) {
         }
       } else if (mode === 'reset_password') {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: window.location.origin,
+          redirectTo: authRedirectUrl,
         });
         if (error) throw error;
         setSuccessMessage('If an account exists for that address, a password reset link is on its way.');

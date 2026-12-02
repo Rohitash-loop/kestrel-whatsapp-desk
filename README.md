@@ -15,9 +15,9 @@ View your app in AI Studio: https://ai.studio/apps/e62e5d0f-60cf-41af-8433-c9a8f
 
 1. Install dependencies:
    `npm install`
-2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` from your Supabase project's API settings. The secret key is used only by the server; never use it in a `VITE_` variable.
+2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` from your Supabase project's API settings. For a deployed app, set `VITE_APP_URL` to its public URL; local development can leave it unset to use the current origin. The secret key is used only by the server; never use it in a `VITE_` variable.
 3. In the Supabase SQL Editor, run [the initial schema migration](./supabase/migrations/20261203000000_initial_schema.sql). It creates the profile, workspace snapshot, business, product, FAQ, contact, conversation, message, request, opt-out, and webhook-log tables with row-level security and sample workspace data.
-4. In Supabase Authentication settings, enable the Email provider and choose whether new accounts require email confirmation.
+4. In Supabase Authentication settings, enable the Email provider and choose whether new accounts require email confirmation. In **URL Configuration**, set the **Site URL** to the deployed app URL and add that URL to **Redirect URLs** (including any local development URL you use). Keep the confirmation email template's link pointed at `{{ .ConfirmationURL }}` so Supabase honors the requested redirect.
 5. Run the app:
    `npm run dev`
 
