@@ -22,3 +22,7 @@ View your app in AI Studio: https://ai.studio/apps/e62e5d0f-60cf-41af-8433-c9a8f
    `npm run dev`
 
 Email/password sign-in, account creation, and password reset are supported. The server validates Supabase access tokens for its `/api` routes; Meta webhook endpoints and the health check remain public for callbacks. Configure the WhatsApp verification token and app secret before production. The first server start seeds the Supabase `workspace_state` snapshot from the existing local `data/store.json`; subsequent API changes are persisted to Supabase, with the local file retained as a cache.
+
+## Deploy to Vercel
+
+Vercel serves the Vite build from `dist` and deploys `api/[...path].ts` as the backend function for `/api/*`. Configure `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` in the Vercel project's environment variables. Set `VITE_APP_URL` to the production URL as well, then redeploy after changing environment variables.

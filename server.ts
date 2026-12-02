@@ -95,7 +95,7 @@ async function dispatchWhatsAppOutbound(toPhone: string, bodyText: string): Prom
   };
 }
 
-async function startServer() {
+export async function createApiApp() {
   if (!supabaseUrl || !supabasePublishableKey || !supabaseSecretKey) {
     throw new Error('Set VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY before starting the server.');
   }
@@ -688,6 +688,12 @@ async function startServer() {
     }
   });
 
+  return app;
+}
+
+async function startServer() {
+  const app = await createApiApp();
+
   // Vite middleware in development, static dist in production
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve('dist/index.html'));
   if (!isProd) {
@@ -708,7 +714,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((error: unknown) => {
-  console.error('Failed to start Kestrel WhatsApp Desk:', error);
-  process.exitCode = 1;
-});
+if (process.env.VERCEL !== '1') {
+  startServer().catch((error: unknown) => {
+    console.error('Failed to start Kestrel WhatsApp Desk:', error);
+    process.exitCode = 1;
+  });
+}
