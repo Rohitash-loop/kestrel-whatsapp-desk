@@ -1,0 +1,6 @@
+{
+  "name": "Kestrel WhatsApp Desk",
+  "description": "WhatsApp Business Assistant for approved FAQ replies, guided order and booking capture, human handoff, and Cloud API webhook testing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
