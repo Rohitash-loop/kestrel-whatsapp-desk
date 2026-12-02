@@ -4,7 +4,6 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
-import { createServer as createViteServer } from 'vite';
 import { processInboundMessage } from './server/assistantEngine.ts';
 import { workspaceStore } from './server/store.ts';
 import { FaqCategory, ProductItem } from './src/types/assistant.ts';
@@ -697,6 +696,7 @@ async function startServer() {
   // Vite middleware in development, static dist in production
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve('dist/index.html'));
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
