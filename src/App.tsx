@@ -101,6 +101,11 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ threadId: 'thread-sim-live', text, useAi }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const detail = (await res.text()).trim();
+        throw new Error(detail || `Chat API returned an unexpected response (${res.status}).`);
+      }
       const data = await res.json();
       if (data.state) {
         setWorkspace(data.state);
