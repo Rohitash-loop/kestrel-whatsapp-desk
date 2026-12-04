@@ -21,6 +21,8 @@ View your app in AI Studio: https://ai.studio/apps/e62e5d0f-60cf-41af-8433-c9a8f
 5. Run the app:
    `npm run dev`
 
+To intentionally reset the entire Supabase app project, first back up the project, then run [the one-time reset script](./supabase/manual/reset_all_app_data.sql) in the SQL Editor. It deletes all app records, business logo uploads, and Supabase Auth accounts; everyone will need to register again. It is not part of normal setup.
+
 Email/password sign-in, account creation, email confirmation, and password reset are supported. After sign-in, the API creates one workspace for the authenticated account and initializes it with empty business data. Users must complete the required profile form before the dashboard is available. Authenticated API requests are scoped to that user's workspace; client-supplied workspace IDs are not used for authorization. Meta webhook callbacks remain public but require a configured verification token, a valid app-secret signature, and a phone-number ID mapped to a completed business profile.
 
 The logo upload bucket is created by the onboarding migration. It accepts PNG, JPEG, or WebP images up to 3 MB, with storage policies limiting uploads to the authenticated user's folder. Apply the migration before deploying the onboarding UI.

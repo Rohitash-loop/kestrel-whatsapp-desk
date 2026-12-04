@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowLeft, ArrowRight, Check, ImagePlus, LoaderCircle, Upload, X } from 'lucide-react';
 import { ChangeEvent, FormEvent, ReactNode, useState } from 'react';
 import { BusinessProfile, OnboardingProfile, PersonalProfile } from '../types/assistant';
+import { PhoneNumberInput } from './PhoneNumberInput';
 import { supabase } from '../lib/supabase';
 
 interface BusinessProfileViewProps {
@@ -225,14 +226,11 @@ export function BusinessProfileView({
               />
             </Field>
             <Field label="Phone number" required>
-              <input
-                type="tel"
-                autoComplete="tel"
+              <PhoneNumberInput
+                id="personal-phone"
                 required
-                maxLength={30}
                 value={personal.phone}
-                onChange={(event) => setPersonal((current) => ({ ...current, phone: event.target.value }))}
-                className={inputClassName}
+                onChange={(value) => setPersonal((current) => ({ ...current, phone: value }))}
               />
             </Field>
             <Field label="Account email" required>
@@ -299,7 +297,14 @@ export function BusinessProfileView({
               {textInput('country', 'Country', { required: true, maxLength: 100 })}
             </div>
             <div className="grid gap-5 sm:grid-cols-2">
-              {textInput('businessPhone', 'Business phone number', { required: true, type: 'tel', maxLength: 30 })}
+              <Field label="Business phone number" required>
+                <PhoneNumberInput
+                  id="business-phone"
+                  required
+                  value={business.businessPhone}
+                  onChange={(value) => updateBusiness('businessPhone', value)}
+                />
+              </Field>
               {textInput('businessEmail', 'Business email', { required: true, type: 'email', maxLength: 254 })}
             </div>
             <Field label="Opening hours" required>
@@ -364,7 +369,14 @@ export function BusinessProfileView({
               {textInput('operatorName', 'Business operator name', { required: true, maxLength: 120 })}
               {textInput('operatorRole', 'Operator designation', { required: true, maxLength: 120 })}
             </div>
-            {textInput('whatsappNumber', 'Business WhatsApp number', { required: true, type: 'tel', maxLength: 30 })}
+            <Field label="Business WhatsApp number" required>
+              <PhoneNumberInput
+                id="whatsapp-number"
+                required
+                value={business.whatsappNumber}
+                onChange={(value) => updateBusiness('whatsappNumber', value)}
+              />
+            </Field>
             {textInput('wabaId', 'WhatsApp Business Account ID', { required: true, maxLength: 128 })}
             {textInput('phoneNumberId', 'WhatsApp Phone Number ID', { required: true, maxLength: 128 })}
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">

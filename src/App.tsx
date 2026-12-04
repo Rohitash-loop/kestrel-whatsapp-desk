@@ -100,8 +100,18 @@ export default function App() {
     try {
       setLoadError(null);
       const res = await apiFetch('/api/state');
-      if (!res.ok) throw new Error(`Failed to load workspace (${res.status})`);
-      const data = (await res.json()) as WorkspaceState;
+      const data = (await res.json()) as WorkspaceState & { error?: unknown };
+      if (!res.ok) {
+        const message = data && typeof data.error === 'string'
+          ? data.error
+          : `Failed to load workspace (${res.status})`;
+        if (res.status === 403 && message === 'Complete your business profile before using workspace features.') {
+          setOnboarding((current) => current ? { ...current, completed: false } : current);
+          setWorkspace(null);
+          return;
+        }
+        throw new Error(message);
+      }
       setWorkspace(data);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to reach assistant backend');

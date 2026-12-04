@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react';
+import { PhoneNumberInput } from './PhoneNumberInput';
 import { supabase } from '../lib/supabase';
 
 const authRedirectUrl = import.meta.env.VITE_APP_URL || window.location.origin;
@@ -114,7 +115,7 @@ export function AuthScreen({ initialMode = 'sign_in' }: AuthScreenProps) {
               </div>
               <div>
                 <label htmlFor="auth-phone" className="mb-1.5 block text-sm font-medium text-slate-700">Phone number <span className="text-red-600">*</span></label>
-                <input id="auth-phone" type="tel" autoComplete="tel" required maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+                <PhoneNumberInput id="auth-phone" required maxLength={20} value={phone} onChange={setPhone} />
               </div>
             </>
           )}
