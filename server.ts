@@ -306,7 +306,13 @@ export async function createApiApp() {
     } catch (error) {
       console.error('Supabase access-token validation failed:', error);
       if (!res.headersSent) {
-        res.status(503).json({ error: 'Unable to initialize your signed-in workspace right now.' });
+        const missingPermissions =
+          error instanceof Error && /permission denied for (?:table|relation)/i.test(error.message);
+        res.status(503).json({
+          error: missingPermissions
+            ? 'Workspace database permissions are missing. Apply the latest Supabase migration and try again.'
+            : 'Unable to initialize your signed-in workspace right now.',
+        });
       }
     }
   });
