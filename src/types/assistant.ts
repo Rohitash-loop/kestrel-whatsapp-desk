@@ -17,18 +17,64 @@ export type FaqCategory =
   | 'allergens'
   | 'policies';
 
+export type ConversationPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface InternalNote {
+  id: string;
+  author: string;
+  text: string;
+  timestamp: string;
+}
+
+export interface CustomerProfile {
+  phone: string;
+  customerName: string;
+  note: string;
+  tags: string[];
+  updatedAt: string;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  label: string;
+  type: 'faq' | 'product';
+}
+
 export interface BusinessProfile {
   name: string;
+  category: string;
+  description: string;
+  logoUrl: string;
   tagline: string;
   address: string;
+  city: string;
+  country: string;
+  businessPhone: string;
+  businessEmail: string;
+  websiteUrl: string;
+  offersDelivery: boolean;
+  deliveryInfo: string;
   openingHours: string;
   deliveryRadius: string;
   operatorName: string;
   operatorRole: string;
   operatorAvatarUrl: string;
   phoneDisplay: string;
+  whatsappNumber: string;
   wabaId: string;
   phoneNumberId: string;
+}
+
+export interface PersonalProfile {
+  fullName: string;
+  email: string;
+  phone: string;
+}
+
+export interface OnboardingProfile {
+  personal: PersonalProfile;
+  business: BusinessProfile | null;
+  completed: boolean;
 }
 
 export interface ProductItem {
@@ -76,6 +122,8 @@ export interface ConversationMessage {
   quickReplies?: string[];
   productCardId?: string;
   deliveryStatus?: 'sent' | 'delivered' | 'read' | 'blocked';
+  aiConfidence?: number;
+  knowledgeSources?: KnowledgeSource[];
 }
 
 export interface ConversationThread {
@@ -89,6 +137,12 @@ export interface ConversationThread {
   windowExpiresAt: string;
   messages: ConversationMessage[];
   draftFlow?: DraftFlowState;
+  priority?: ConversationPriority;
+  assignedAgent?: string;
+  unreadCount?: number;
+  internalNotes?: InternalNote[];
+  summary?: string;
+  summaryUpdatedAt?: string;
 }
 
 export interface CustomerRequest {
@@ -145,5 +199,6 @@ export interface WorkspaceState {
   requests: CustomerRequest[];
   optOuts: OptOutRecord[];
   logs: WebhookLogEntry[];
+  customerProfiles: CustomerProfile[];
   capabilities: EnvCapabilities;
 }

@@ -2,14 +2,25 @@ import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AuthScreen } from './components/AuthScreen';
+import { BusinessProfileView } from './components/BusinessProfileView';
 import { ComplianceView } from './components/ComplianceView';
+import { CustomersView } from './components/CustomersView';
+import { DashboardView } from './components/DashboardView';
 import { InboxView } from './components/InboxView';
 import { JourneysApiView } from './components/JourneysApiView';
 import { KnowledgeView } from './components/KnowledgeView';
 import { SimulatorView } from './components/SimulatorView';
 import { TopBar, WorkspaceTab } from './components/TopBar';
 import { apiFetch, isSupabaseConfigured, supabase } from './lib/supabase';
-import { FaqCategory, ProductItem, WorkspaceState } from './types/assistant';
+import {
+  BusinessProfile,
+  ConversationPriority,
+  FaqCategory,
+  OnboardingProfile,
+  PersonalProfile,
+  ProductItem,
+  WorkspaceState,
+} from './types/assistant';
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -17,14 +28,25 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('simulator');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
   const [inboxThreadId, setInboxThreadId] = useState<string | undefined>(undefined);
   const [sending, setSending] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [demoStepTrigger, setDemoStepTrigger] = useState(0);
+
+  useEffect(() => {
+    setSidebarCollapsed(window.localStorage.getItem('kestrel-sidebar-collapsed') === 'true');
+    setDarkMode(window.localStorage.getItem('kestrel-theme') === 'dark');
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem('kestrel-sidebar-collapsed', String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -49,6 +71,7 @@ export default function App() {
           setAuthError(error.message);
         } else {
           setSession(data.session);
+          if (data.session) setLoading(true);
         }
       } catch (error) {
         if (active) {
@@ -62,6 +85,7 @@ export default function App() {
     void loadSession();
     const { data: { subscription } } = client.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
+      if (nextSession) setLoading(true);
       setPasswordRecovery(event === 'PASSWORD_RECOVERY');
       setAuthError(null);
     });
@@ -86,20 +110,53 @@ export default function App() {
     }
   }, []);
 
+  const fetchAccount = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const response = await apiFetch('/api/onboarding');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Failed to load account profile (${response.status}).`);
+      const profile = data as OnboardingProfile;
+      setOnboarding(profile);
+      if (profile.completed) {
+        await fetchState();
+      } else {
+        setWorkspace(null);
+        setLoading(false);
+      }
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Unable to load your account profile.');
+      setLoading(false);
+    }
+  }, [fetchState]);
+
   useEffect(() => {
     if (session) {
-      fetchState();
+      void fetchAccount();
+    } else {
+      setOnboarding(null);
+      setWorkspace(null);
+      setLoading(false);
     }
-  }, [fetchState, session]);
+  }, [fetchAccount, session]);
 
-  const handleSendMessage = useCallback(async (text: string, useAi: boolean) => {
+  useEffect(() => {
+    if (!session || !['dashboard', 'inbox', 'customers'].includes(activeTab)) return;
+    const timer = window.setInterval(() => {
+      void fetchState();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, fetchState, session]);
+
+  const handleSendMessage = useCallback(async (text: string, useAi: boolean, threadId: string) => {
     setSending(true);
     setSimError(null);
     try {
       const res = await apiFetch('/api/simulator/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ threadId: 'thread-sim-live', text, useAi }),
+        body: JSON.stringify({ threadId, text, useAi }),
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
@@ -120,14 +177,37 @@ export default function App() {
     }
   }, []);
 
+  const handleCreateSimulatorConversation = useCallback(async (customerName: string, customerPhone: string) => {
+    setSending(true);
+    setSimError(null);
+    try {
+      const response = await apiFetch('/api/simulator/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerName, customerPhone }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not create the test conversation.');
+      setWorkspace(data.state as WorkspaceState);
+      showToast('Test conversation created.');
+    } catch (error) {
+      setSimError(error instanceof Error ? error.message : 'Could not create the test conversation.');
+    } finally {
+      setSending(false);
+    }
+  }, [showToast]);
+
   const handleResetSimulator = useCallback(async () => {
     setSending(true);
     setSimError(null);
     try {
       const res = await apiFetch('/api/simulator/reset', { method: 'POST' });
-      const data = (await res.json()) as WorkspaceState;
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not reset the test conversation.');
       setWorkspace(data);
       showToast('Simulator conversation reset to initial state.');
+    } catch (error) {
+      setSimError(error instanceof Error ? error.message : 'Could not reset the test conversation.');
     } finally {
       setSending(false);
     }
@@ -135,9 +215,32 @@ export default function App() {
 
   const handleRunPortfolioDemo = useCallback(async () => {
     setActiveTab('simulator');
-    await handleResetSimulator();
-    setDemoStepTrigger((prev) => prev + 1);
-  }, [handleResetSimulator]);
+  }, []);
+
+  const handleSaveBusinessProfile = useCallback(async (
+    personal: PersonalProfile,
+    business: BusinessProfile
+  ) => {
+    const endpoint = onboarding?.completed ? '/api/profile' : '/api/onboarding/complete';
+    const method = onboarding?.completed ? 'PATCH' : 'POST';
+    const response = await apiFetch(endpoint, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ personal, business }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not save your business profile.');
+    setOnboarding(data.profile as OnboardingProfile);
+    setWorkspace(data.state as WorkspaceState);
+    setActiveTab('dashboard');
+    showToast(onboarding?.completed ? 'Business profile saved.' : 'Your workspace is ready.');
+  }, [onboarding?.completed, showToast]);
+
+  const handleEmailChange = useCallback(async (email: string) => {
+    if (!supabase) throw new Error('Supabase authentication is not configured.');
+    const { error } = await supabase.auth.updateUser({ email });
+    if (error) throw error;
+  }, []);
 
   const handleThreadAction = useCallback(
     async (
@@ -156,7 +259,7 @@ export default function App() {
         showToast(data.error || 'Could not update thread.');
         return;
       }
-      if (action === 'takeover') showToast('Taken over by Maya Patel.');
+      if (action === 'takeover') showToast('Conversation taken over by your team.');
       if (action === 'return_to_bot') showToast('Returned conversation to automated assistant.');
       if (action === 'reply') showToast('WhatsApp reply sent to customer.');
     },
@@ -185,6 +288,61 @@ export default function App() {
     [showToast]
   );
 
+  const handleSaveCustomer = useCallback(
+    async (phone: string, note: string, tags: string[]) => {
+      const res = await apiFetch(`/api/customers/${encodeURIComponent(phone)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note, tags }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save customer profile.');
+      if (data.state) setWorkspace(data.state);
+      showToast('Customer profile saved.');
+    },
+    [showToast]
+  );
+
+  const handleUpdateThreadMetadata = useCallback(
+    async (threadId: string, updates: { priority?: ConversationPriority; assignedAgent?: string }) => {
+      const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/metadata`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not update conversation.');
+      if (data.state) setWorkspace(data.state);
+    },
+    []
+  );
+
+  const handleAddInternalNote = useCallback(async (threadId: string, text: string) => {
+    const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not save internal note.');
+    if (data.state) setWorkspace(data.state);
+  }, []);
+
+  const handleMarkRead = useCallback(async (threadId: string) => {
+    const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/read`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not mark conversation as read.');
+    if (data.state) setWorkspace(data.state);
+  }, []);
+
+  const handleGenerateSummary = useCallback(async (threadId: string) => {
+    const res = await apiFetch(`/api/threads/${encodeURIComponent(threadId)}/summary`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not generate conversation summary.');
+    if (data.state) setWorkspace(data.state);
+    return data.summary as string;
+  }, []);
+
   const handleToggleFaqApproval = useCallback(
     async (faqId: string, approved: boolean) => {
       const res = await apiFetch(`/api/faqs/${encodeURIComponent(faqId)}`, {
@@ -193,6 +351,10 @@ export default function App() {
         body: JSON.stringify({ approved }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Could not update FAQ approval.');
+        return;
+      }
       if (data.state) setWorkspace(data.state);
       showToast(approved ? 'FAQ approved for automated replies.' : 'FAQ moved to Draft Only.');
     },
@@ -213,6 +375,7 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save this FAQ.');
       if (data.state) setWorkspace(data.state);
       showToast('Saved new FAQ entry.');
     },
@@ -227,6 +390,10 @@ export default function App() {
         body: JSON.stringify({ available }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Could not update product availability.');
+        return;
+      }
       if (data.state) setWorkspace(data.state);
       showToast(available ? 'Item marked available.' : 'Item paused from WhatsApp menu.');
     },
@@ -241,6 +408,7 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save this product.');
       if (data.state) setWorkspace(data.state);
       showToast('Added item to catalog.');
     },
@@ -294,6 +462,17 @@ export default function App() {
   }
 
   if (loadError || !workspace) {
+    if (onboarding && !onboarding.completed && !loadError) {
+      return (
+        <BusinessProfileView
+          mode="onboarding"
+          profile={onboarding}
+          userId={session.user.id}
+          onSave={handleSaveBusinessProfile}
+          onEmailChange={handleEmailChange}
+        />
+      );
+    }
     return (
       <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center p-6">
         <div className="bg-white border border-red-200 rounded-xl p-6 max-w-md text-center space-y-3">
@@ -302,7 +481,7 @@ export default function App() {
           <p className="text-sm text-slate-600">{loadError}</p>
           <button
             type="button"
-            onClick={fetchState}
+            onClick={fetchAccount}
             className="px-4 py-2 text-sm font-medium text-white bg-emerald-800 rounded-lg"
           >
             Retry
@@ -318,22 +497,48 @@ export default function App() {
   const handoffCount = workspace.threads.filter(
     (t) => t.status === 'handoff_requested'
   ).length;
+  const unreadCount = workspace.threads.reduce((count, thread) => count + (thread.unreadCount || 0), 0);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9FA] text-slate-900">
+    <div
+      data-theme={darkMode ? 'dark' : 'light'}
+      className={`min-h-screen flex flex-col bg-[#F8F9FA] text-slate-900 transition-colors ${sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64'}`}
+    >
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onRunPortfolioDemo={handleRunPortfolioDemo}
         pendingCount={pendingCount}
         handoffCount={handoffCount}
+        unreadCount={unreadCount}
         userEmail={session.user.email}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+        darkMode={darkMode}
+        onToggleTheme={() => {
+          setDarkMode((value) => {
+            const next = !value;
+            window.localStorage.setItem('kestrel-theme', next ? 'dark' : 'light');
+            return next;
+          });
+        }}
         onSignOut={async () => {
           if (!supabase) return;
           const { error } = await supabase.auth.signOut();
           if (error) showToast(error.message);
         }}
       />
+
+      {activeTab === 'settings' && onboarding && (
+        <BusinessProfileView
+          mode="settings"
+          profile={onboarding}
+          userId={session.user.id}
+          onSave={handleSaveBusinessProfile}
+          onEmailChange={handleEmailChange}
+          onCancel={() => setActiveTab('dashboard')}
+        />
+      )}
 
       {toast && (
         <div
@@ -355,16 +560,38 @@ export default function App() {
       )}
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            workspace={workspace}
+            onOpenInbox={(threadId) => {
+              setInboxThreadId(threadId);
+              setActiveTab('inbox');
+            }}
+          />
+        )}
+
+        {activeTab === 'customers' && (
+          <CustomersView
+            workspace={workspace}
+            onSaveProfile={handleSaveCustomer}
+            onOpenSimulator={() => setActiveTab('simulator')}
+            onOpenConversation={(threadId) => {
+              setInboxThreadId(threadId);
+              setActiveTab('inbox');
+            }}
+          />
+        )}
+
         {activeTab === 'simulator' && (
           <SimulatorView
             workspace={workspace}
             onSendMessage={handleSendMessage}
+            onCreateConversation={handleCreateSimulatorConversation}
             onResetSimulator={handleResetSimulator}
             onOpenInbox={(threadId) => {
               setInboxThreadId(threadId);
               setActiveTab('inbox');
             }}
-            demoStepTrigger={demoStepTrigger}
             sending={sending}
             errorMessage={simError}
           />
@@ -376,6 +603,10 @@ export default function App() {
             initialThreadId={inboxThreadId}
             onThreadAction={handleThreadAction}
             onRequestDecision={handleRequestDecision}
+            onUpdateMetadata={handleUpdateThreadMetadata}
+            onAddInternalNote={handleAddInternalNote}
+            onMarkRead={handleMarkRead}
+            onGenerateSummary={handleGenerateSummary}
           />
         )}
 
@@ -404,9 +635,7 @@ export default function App() {
           <span>
             {workspace.business.name} · {workspace.business.address}
           </span>
-          <span>
-            WhatsApp Business Policy Compliant · Zero Unsolicited Bulk Messaging · TLS 1.3 &amp; AES-256-GCM Standard
-          </span>
+          <span>WhatsApp Cloud API and account security depend on configured production services.</span>
         </div>
       </footer>
     </div>

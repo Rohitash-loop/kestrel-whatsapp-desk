@@ -16,13 +16,31 @@ View your app in AI Studio: https://ai.studio/apps/e62e5d0f-60cf-41af-8433-c9a8f
 1. Install dependencies:
    `npm install`
 2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` from your Supabase project's API settings. For a deployed app, set `VITE_APP_URL` to its public URL; local development can leave it unset to use the current origin. The secret key is used only by the server; never use it in a `VITE_` variable.
-3. In the Supabase SQL Editor, run [the initial schema migration](./supabase/migrations/20261203000000_initial_schema.sql). It creates the profile, workspace snapshot, business, product, FAQ, contact, conversation, message, request, opt-out, and webhook-log tables with row-level security and sample workspace data.
+3. In the Supabase SQL Editor, run [the initial schema migration](./supabase/migrations/20261203000000_initial_schema.sql), then [the account-workspace onboarding migration](./supabase/migrations/20261204000000_user_workspaces_onboarding.sql). The initial migration's legacy demo snapshot remains isolated; it is not copied into new accounts.
 4. In Supabase Authentication settings, enable the Email provider and choose whether new accounts require email confirmation. In **URL Configuration**, set the **Site URL** to the deployed app URL and add that URL to **Redirect URLs** (including any local development URL you use). Keep the confirmation email template's link pointed at `{{ .ConfirmationURL }}` so Supabase honors the requested redirect.
 5. Run the app:
    `npm run dev`
 
-Email/password sign-in, account creation, and password reset are supported. The server validates Supabase access tokens for its `/api` routes; Meta webhook endpoints and the health check remain public for callbacks. Configure the WhatsApp verification token and app secret before production. The first server start seeds the Supabase `workspace_state` snapshot from the existing local `data/store.json`; subsequent API changes are persisted to Supabase, with the local file retained as a cache.
+Email/password sign-in, account creation, email confirmation, and password reset are supported. After sign-in, the API creates one workspace for the authenticated account and initializes it with empty business data. Users must complete the required profile form before the dashboard is available. Authenticated API requests are scoped to that user's workspace; client-supplied workspace IDs are not used for authorization. Meta webhook callbacks remain public but require a configured verification token, a valid app-secret signature, and a phone-number ID mapped to a completed business profile.
+
+The logo upload bucket is created by the onboarding migration. It accepts PNG, JPEG, or WebP images up to 3 MB, with storage policies limiting uploads to the authenticated user's folder. Apply the migration before deploying the onboarding UI.
+
+For Meta integration, set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_ACCESS_TOKEN` as server-only environment variables. Each workspace enters its own WhatsApp Business Account ID and phone-number ID in onboarding; no credential is generated or exposed by the API. Outbound delivery remains unavailable when the server access token or workspace phone-number ID is missing.
 
 ## Deploy to Vercel
 
 Vercel serves the Vite build from `dist` and deploys `api/[...path].ts` as the backend function for `/api/*`. Configure `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` in the Vercel project's environment variables. Set `VITE_APP_URL` to the production URL as well, then redeploy after changing environment variables.
+
+## Workspace dashboard and operator tools
+
+The workspace includes a dashboard with date-range activity metrics, a customer directory derived from conversation history, and inbox tools for customer search, unread counts, priority, operator assignment, private notes, and Gemini-generated conversation summaries. Customer notes/tags and thread metadata are stored in the existing `workspace_state` JSON snapshot, so no additional database migration is required for these fields. Older snapshots are normalized when loaded.
+
+The dashboard, customer directory, and inbox refresh from the authenticated state API every 15 seconds while open. This is polling, not a persistent WebSocket subscription. Gemini summaries require `GEMINI_API_KEY`; unsupported or unmatched assistant questions are routed to human follow-up rather than generated from unmatched content.
+
+Additional authenticated endpoints:
+
+- `PATCH /api/customers/:phone` saves customer notes and tags.
+- `PATCH /api/threads/:id/metadata` saves priority and operator assignment.
+- `POST /api/threads/:id/notes` saves an internal note.
+- `POST /api/threads/:id/read` clears unread state.
+- `POST /api/threads/:id/summary` generates and stores a Gemini summary.

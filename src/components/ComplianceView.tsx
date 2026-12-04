@@ -47,10 +47,10 @@ export function ComplianceView({ workspace }: ComplianceViewProps) {
           <article className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Lock className="w-4 h-4 text-emerald-800" />
-              <h3>01. In-Transit Encryption (Signal Protocol &amp; TLS 1.3)</h3>
+              <h3>01. In-Transit Protection</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Customer-to-WhatsApp transport uses the Signal Protocol for end-to-end encryption between the customer device and WhatsApp servers. Webhook traffic between Meta Cloud API (v21.0) and this Express backend requires HTTPS over TLS 1.3 with HSTS and forward secrecy ciphers.
+              WhatsApp applies end-to-end encryption between customer devices and WhatsApp. Production deployments must terminate webhook and browser traffic over HTTPS; TLS policy and security headers must be enforced by the hosting platform or reverse proxy.
             </p>
           </article>
 
@@ -60,7 +60,7 @@ export function ComplianceView({ workspace }: ComplianceViewProps) {
               <h3>02. At-Rest Encryption &amp; PII Minimization</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Production deployments encrypt persisted conversation logs, customer phone identifiers, and order notes using AES-256-GCM with managed KMS keys rotated every 90 days. Only minimum order fields (name, item, slot, dietary notes) are captured — payment card data is never collected in WhatsApp chat.
+              Workspace profiles, conversations, contacts, and notes are stored in Supabase Postgres; logos use Supabase Storage. This application does not implement application-level AES/KMS encryption or key rotation. Do not collect payment-card data in WhatsApp conversations.
             </p>
           </article>
 
@@ -70,7 +70,7 @@ export function ComplianceView({ workspace }: ComplianceViewProps) {
               <h3>03. Webhook Authenticity (HMAC-SHA256)</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Every inbound <span className="font-mono">POST /api/whatsapp/webhook</span> request is verified against the raw request buffer using <span className="font-mono">X-Hub-Signature-256</span> and <span className="font-mono">crypto.timingSafeEqual</span> with the server-side <span className="font-mono">WHATSAPP_APP_SECRET</span>. Invalid signatures return HTTP 401 and log a security event.
+              Every inbound <span className="font-mono">POST /api/whatsapp/webhook</span> request requires a valid HMAC signature over the raw request body using the server-side <span className="font-mono">WHATSAPP_APP_SECRET</span>. Invalid signatures are rejected with HTTP 401 before any workspace data is loaded or changed.
             </p>
           </article>
 
@@ -80,7 +80,7 @@ export function ComplianceView({ workspace }: ComplianceViewProps) {
               <h3>04. Anti-Spam, 24h Window &amp; Opt-Out Enforcement</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Unsolicited bulk messaging is disabled by architecture (no broadcast blast endpoint exists). Free-form replies are restricted to the 24-hour customer service window following an inbound customer message, and <span className="font-mono">STOP</span> / <span className="font-mono">UNSUBSCRIBE</span> immediately blocks all outbound traffic until the user replies <span className="font-mono">START</span>.
+              Unsolicited bulk messaging is disabled by architecture (no broadcast endpoint exists). Free-form replies are restricted to the 24-hour customer service window following an inbound customer message. <span className="font-mono">STOP</span> / <span className="font-mono">UNSUBSCRIBE</span> blocks outbound messages until the contact replies <span className="font-mono">START</span>.
             </p>
           </article>
         </div>

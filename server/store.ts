@@ -1,10 +1,6 @@
-import fs from 'fs';
-import path from 'path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { WorkspaceState } from '../src/types/assistant.ts';
-
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const STORE_PATH = path.join(DATA_DIR, 'store.json');
+import { BusinessProfile, OnboardingProfile, PersonalProfile, WorkspaceState } from '../src/types/assistant.ts';
 
 function minutesAgo(mins: number): string {
   return new Date(Date.now() - mins * 60_000).toISOString();
@@ -14,18 +10,36 @@ function hoursFromNow(hours: number): string {
   return new Date(Date.now() + hours * 3_600_000).toISOString();
 }
 
+export class WorkspacePhoneNumberConflictError extends Error {
+  constructor() {
+    super('This WhatsApp Phone Number ID is already linked to another business workspace.');
+    this.name = 'WorkspacePhoneNumberConflictError';
+  }
+}
+
 export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
   return {
     business: {
       name: 'Kestrel Bakehouse & Roastery',
+      category: 'Food & beverage',
+      description: 'Artisan sourdough, single-origin roasts, and weekend tasting tables',
+      logoUrl: '',
       tagline: 'Artisan sourdough, single-origin roasts, and weekend tasting tables',
       address: '418 Alder Street, Portland, OR 97205',
+      city: 'Portland',
+      country: 'United States',
+      businessPhone: '+1 (503) 555-0194',
+      businessEmail: '',
+      websiteUrl: '',
+      offersDelivery: true,
+      deliveryInfo: 'Within 6 miles of downtown Portland ($6 flat courier fee)',
       openingHours: 'Tue–Fri 7:00 AM–4:00 PM · Sat–Sun 8:00 AM–3:00 PM (Closed Mondays)',
       deliveryRadius: 'Within 6 miles of downtown Portland ($6 flat courier fee)',
       operatorName: 'Maya Patel',
       operatorRole: 'Bakery Operations Lead',
       operatorAvatarUrl: '/src/assets/images/avatar_bakery_operator_1796119144870.jpg',
       phoneDisplay: '+1 (503) 555-0194',
+      whatsappNumber: '+1 (503) 555-0194',
       wabaId: 'WABA_DEMO_94820144',
       phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '109482756392011',
     },
@@ -161,6 +175,9 @@ export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
         customerName: 'Elena Vance',
         status: 'bot_active',
         optedOut: false,
+        priority: 'normal',
+        unreadCount: 0,
+        internalNotes: [],
         lastCustomerMessageAt: minutesAgo(12),
         windowExpiresAt: hoursFromNow(23.8),
         messages: [
@@ -182,6 +199,9 @@ export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
         status: 'handoff_requested',
         handoffReason: 'Custom nut-free office catering order (24 guests) requires kitchen check',
         optedOut: false,
+        priority: 'high',
+        unreadCount: 1,
+        internalNotes: [],
         lastCustomerMessageAt: minutesAgo(6),
         windowExpiresAt: hoursFromNow(23.9),
         messages: [
@@ -223,6 +243,9 @@ export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
         customerName: 'Priya Nair',
         status: 'bot_active',
         optedOut: false,
+        priority: 'normal',
+        unreadCount: 1,
+        internalNotes: [],
         lastCustomerMessageAt: minutesAgo(24),
         windowExpiresAt: hoursFromNow(23.6),
         messages: [
@@ -308,81 +331,289 @@ export function createInitialSeedState(): Omit<WorkspaceState, 'capabilities'> {
         payloadPreview: '{"threadId":"thread-handoff-sample","handoffReason":"tree nut allergy"}',
       },
     ],
+    customerProfiles: [],
+  };
+}
+
+function emptyBusinessProfile(): BusinessProfile {
+  return {
+    name: '',
+    category: '',
+    description: '',
+    logoUrl: '',
+    tagline: '',
+    address: '',
+    city: '',
+    country: '',
+    businessPhone: '',
+    businessEmail: '',
+    websiteUrl: '',
+    offersDelivery: false,
+    deliveryInfo: '',
+    openingHours: '',
+    deliveryRadius: '',
+    operatorName: '',
+    operatorRole: '',
+    operatorAvatarUrl: '',
+    phoneDisplay: '',
+    whatsappNumber: '',
+    wabaId: '',
+    phoneNumberId: '',
+  };
+}
+
+function emptyWorkspaceState(): Omit<WorkspaceState, 'capabilities'> {
+  return {
+    business: emptyBusinessProfile(),
+    products: [],
+    faqs: [],
+    threads: [],
+    requests: [],
+    optOuts: [],
+    logs: [],
+    customerProfiles: [],
+  };
+}
+
+function normalizeStoredState(
+  value: Partial<Omit<WorkspaceState, 'capabilities'>>
+): Omit<WorkspaceState, 'capabilities'> {
+  const empty = emptyWorkspaceState();
+  return {
+    ...empty,
+    ...value,
+    business: { ...empty.business, ...value.business },
+    products: Array.isArray(value.products) ? value.products : [],
+    faqs: Array.isArray(value.faqs) ? value.faqs : [],
+    threads: (Array.isArray(value.threads) ? value.threads : []).map((thread) => ({
+      ...thread,
+      priority: thread.priority || 'normal',
+      unreadCount: Number.isInteger(thread.unreadCount) ? thread.unreadCount : 0,
+      internalNotes: Array.isArray(thread.internalNotes) ? thread.internalNotes : [],
+    })),
+    requests: Array.isArray(value.requests) ? value.requests : [],
+    optOuts: Array.isArray(value.optOuts) ? value.optOuts : [],
+    logs: Array.isArray(value.logs) ? value.logs : [],
+    customerProfiles: Array.isArray(value.customerProfiles) ? value.customerProfiles : [],
   };
 }
 
 export class WorkspaceStore {
-  private state: Omit<WorkspaceState, 'capabilities'>;
+  private readonly workspaceContext = new AsyncLocalStorage<string>();
+  private readonly states = new Map<string, Omit<WorkspaceState, 'capabilities'>>();
   private databaseClient: SupabaseClient | null = null;
-
-  constructor() {
-    this.state = this.loadFromDisk();
-  }
 
   public async connectSupabase(url: string, secretKey: string): Promise<void> {
     this.databaseClient = createClient(url, secretKey, {
       auth: { autoRefreshToken: false, detectSessionInUrl: false, persistSession: false },
     });
+  }
 
-    const { data, error } = await this.databaseClient
+  public async getOrCreateWorkspace(userId: string): Promise<string> {
+    const client = this.getDatabaseClient();
+    const { data, error } = await client
+      .from('workspaces')
+      .select('id')
+      .eq('owner_id', userId)
+      .maybeSingle();
+    if (error) throw new Error(`Failed to load account workspace: ${error.message}`);
+    if (data?.id) return data.id;
+
+    const { data: created, error: createError } = await client
+      .from('workspaces')
+      .insert({ owner_id: userId })
+      .select('id')
+      .single();
+    if (!createError && created?.id) return created.id;
+
+    if (createError?.code === '23505') {
+      const { data: existing, error: retryError } = await client
+        .from('workspaces')
+        .select('id')
+        .eq('owner_id', userId)
+        .single();
+      if (!retryError && existing?.id) return existing.id;
+    }
+    throw new Error(`Failed to create account workspace: ${createError?.message || 'Unknown database error'}`);
+  }
+
+  public async findWorkspaceByPhoneNumberId(phoneNumberId: string): Promise<string | null> {
+    const { data, error } = await this.getDatabaseClient()
+      .from('business_profiles')
+      .select('workspace_id')
+      .eq('phone_number_id', phoneNumberId)
+      .eq('onboarding_complete', true)
+      .maybeSingle();
+    if (error) throw new Error(`Failed to locate WhatsApp business workspace: ${error.message}`);
+    return typeof data?.workspace_id === 'string' ? data.workspace_id : null;
+  }
+
+  public async isOnboardingComplete(): Promise<boolean> {
+    const { data, error } = await this.getDatabaseClient()
+      .from('business_profiles')
+      .select('onboarding_complete')
+      .eq('workspace_id', this.getCurrentWorkspaceId())
+      .maybeSingle();
+    if (error) throw new Error(`Failed to verify workspace onboarding status: ${error.message}`);
+    return data?.onboarding_complete === true;
+  }
+
+  public async runInWorkspace<T>(workspaceId: string, callback: () => T | Promise<T>): Promise<T> {
+    return this.workspaceContext.run(workspaceId, async () => {
+      await this.loadWorkspaceState(workspaceId);
+      return callback();
+    });
+  }
+
+  public async getOnboardingProfile(userId: string, email: string): Promise<OnboardingProfile> {
+    const client = this.getDatabaseClient();
+    const workspaceId = this.getCurrentWorkspaceId();
+    const [{ data: personalData, error: personalError }, { data: businessData, error: businessError }] =
+      await Promise.all([
+        client.from('profiles').select('full_name,phone').eq('id', userId).maybeSingle(),
+        client.from('business_profiles').select('*').eq('workspace_id', workspaceId).maybeSingle(),
+      ]);
+    if (personalError) throw new Error(`Failed to load personal profile: ${personalError.message}`);
+    if (businessError) throw new Error(`Failed to load business profile: ${businessError.message}`);
+
+    return {
+      personal: {
+        fullName: personalData?.full_name || '',
+        email,
+        phone: personalData?.phone || '',
+      },
+      business: businessData ? this.mapBusinessProfile(businessData as Record<string, unknown>) : null,
+      completed: Boolean(businessData?.onboarding_complete),
+    };
+  }
+
+  public async saveOnboardingProfile(
+    userId: string,
+    email: string,
+    personal: PersonalProfile,
+    business: BusinessProfile
+  ): Promise<void> {
+    const client = this.getDatabaseClient();
+    const workspaceId = this.getCurrentWorkspaceId();
+    const { error: personalError } = await client.from('profiles').upsert(
+      {
+        id: userId,
+        email,
+        display_name: personal.fullName,
+        full_name: personal.fullName,
+        phone: personal.phone,
+      },
+      { onConflict: 'id' }
+    );
+    if (personalError) throw new Error(`Failed to save personal profile: ${personalError.message}`);
+
+    const { error: businessError } = await client.from('business_profiles').upsert(
+      {
+        id: workspaceId,
+        workspace_id: workspaceId,
+        owner_id: userId,
+        name: business.name,
+        category: business.category,
+        description: business.description,
+        logo_url: business.logoUrl || null,
+        tagline: business.tagline,
+        address: business.address,
+        city: business.city,
+        country: business.country,
+        business_phone: business.businessPhone,
+        business_email: business.businessEmail,
+        website_url: business.websiteUrl,
+        offers_delivery: business.offersDelivery,
+        delivery_info: business.offersDelivery ? business.deliveryInfo : '',
+        opening_hours: business.openingHours,
+        delivery_radius: business.offersDelivery ? business.deliveryInfo : '',
+        operator_name: business.operatorName,
+        operator_role: business.operatorRole,
+        operator_avatar_url: null,
+        phone_display: business.businessPhone,
+        whatsapp_number: business.whatsappNumber,
+        waba_id: business.wabaId,
+        phone_number_id: business.phoneNumberId,
+        onboarding_complete: true,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (businessError?.code === '23505') throw new WorkspacePhoneNumberConflictError();
+    if (businessError) throw new Error(`Failed to save business profile: ${businessError.message}`);
+
+    this.state.business = business;
+    await this.commit();
+  }
+
+  private mapBusinessProfile(row: Record<string, unknown>): BusinessProfile {
+    const value = (key: string) => typeof row[key] === 'string' ? row[key] as string : '';
+    return {
+      name: value('name'),
+      category: value('category'),
+      description: value('description'),
+      logoUrl: value('logo_url'),
+      tagline: value('tagline'),
+      address: value('address'),
+      city: value('city'),
+      country: value('country'),
+      businessPhone: value('business_phone') || value('phone_display'),
+      businessEmail: value('business_email'),
+      websiteUrl: value('website_url'),
+      offersDelivery: row.offers_delivery === true,
+      deliveryInfo: value('delivery_info') || value('delivery_radius'),
+      openingHours: value('opening_hours'),
+      deliveryRadius: value('delivery_radius'),
+      operatorName: value('operator_name'),
+      operatorRole: value('operator_role'),
+      operatorAvatarUrl: value('operator_avatar_url'),
+      phoneDisplay: value('phone_display'),
+      whatsappNumber: value('whatsapp_number'),
+      wabaId: value('waba_id'),
+      phoneNumberId: value('phone_number_id'),
+    };
+  }
+
+  private async loadWorkspaceState(workspaceId: string): Promise<void> {
+    if (this.states.has(workspaceId)) return;
+    const client = this.getDatabaseClient();
+    const { data, error } = await client
       .from('workspace_state')
       .select('state')
-      .eq('id', 'default')
+      .eq('workspace_id', workspaceId)
       .maybeSingle();
+    if (error) throw new Error(`Failed to load workspace data: ${error.message}`);
 
-    if (error) {
-      throw new Error(`Failed to load workspace from Supabase: ${error.message}`);
-    }
-
-    if (data) {
-      const state = data.state as Omit<WorkspaceState, 'capabilities'>;
-      if (
-        !state?.business ||
-        !Array.isArray(state.products) ||
-        !Array.isArray(state.faqs) ||
-        !Array.isArray(state.threads) ||
-        !Array.isArray(state.requests) ||
-        !Array.isArray(state.optOuts) ||
-        !Array.isArray(state.logs)
-      ) {
-        throw new Error('The saved Supabase workspace state is malformed.');
+    if (data?.state) {
+      const state = data.state as Partial<Omit<WorkspaceState, 'capabilities'>>;
+      if (!state.business || !Array.isArray(state.products) || !Array.isArray(state.threads)) {
+        throw new Error('The saved workspace data is malformed.');
       }
-      this.state = state;
-      this.saveToDisk(this.state);
+      this.states.set(workspaceId, normalizeStoredState(state));
       return;
     }
 
+    this.states.set(workspaceId, emptyWorkspaceState());
     await this.persistToSupabase();
   }
 
-  private loadFromDisk(): Omit<WorkspaceState, 'capabilities'> {
-    try {
-      if (fs.existsSync(STORE_PATH)) {
-        const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-        const parsed = JSON.parse(raw) as Omit<WorkspaceState, 'capabilities'>;
-        if (parsed && parsed.business && Array.isArray(parsed.threads)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback to fresh seed if store file is malformed
+  private getDatabaseClient(): SupabaseClient {
+    if (!this.databaseClient) {
+      throw new Error('Supabase workspace persistence has not been initialized.');
     }
-    const seed = createInitialSeedState();
-    this.saveToDisk(seed);
-    return seed;
+    return this.databaseClient;
   }
 
-  private saveToDisk(data: Omit<WorkspaceState, 'capabilities'>): void {
-    try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      const tmpPath = `${STORE_PATH}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-      fs.renameSync(tmpPath, STORE_PATH);
-    } catch (err) {
-      console.error('Failed to persist workspace store:', err);
-    }
+  private getCurrentWorkspaceId(): string {
+    const workspaceId = this.workspaceContext.getStore();
+    if (!workspaceId) throw new Error('No authenticated workspace context is active.');
+    return workspaceId;
+  }
+
+  private get state(): Omit<WorkspaceState, 'capabilities'> {
+    const state = this.states.get(this.getCurrentWorkspaceId());
+    if (!state) throw new Error('Workspace state has not been initialized.');
+    return state;
   }
 
   public getState(): WorkspaceState {
@@ -393,7 +624,7 @@ export class WorkspaceStore {
         whatsappVerifyTokenConfigured: Boolean(process.env.WHATSAPP_VERIFY_TOKEN),
         whatsappAppSecretConfigured: Boolean(process.env.WHATSAPP_APP_SECRET),
         whatsappAccessTokenConfigured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN),
-        whatsappPhoneNumberIdConfigured: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID),
+        whatsappPhoneNumberIdConfigured: Boolean(this.state.business.phoneNumberId),
       },
     };
   }
@@ -403,42 +634,42 @@ export class WorkspaceStore {
   }
 
   public async commit(): Promise<void> {
-    this.saveToDisk(this.state);
     await this.persistToSupabase();
   }
 
   private async persistToSupabase(): Promise<void> {
-    if (!this.databaseClient) {
-      throw new Error('Supabase workspace persistence has not been initialized.');
-    }
-
-    const { error } = await this.databaseClient
+    const workspaceId = this.getCurrentWorkspaceId();
+    const { error } = await this.getDatabaseClient()
       .from('workspace_state')
       .upsert(
         {
-          id: 'default',
+          id: workspaceId,
+          workspace_id: workspaceId,
           state: this.state,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'id' }
       );
-
-    if (error) {
-      throw new Error(`Failed to save workspace to Supabase: ${error.message}`);
-    }
+    if (error) throw new Error(`Failed to save workspace data: ${error.message}`);
   }
 
   public async resetSimulatorThread(): Promise<WorkspaceState> {
-    const seed = createInitialSeedState();
-    const freshSim = seed.threads.find((t) => t.id === 'thread-sim-live')!;
-    const idx = this.state.threads.findIndex((t) => t.id === 'thread-sim-live');
-    if (idx >= 0) {
-      this.state.threads[idx] = freshSim;
-    } else {
-      this.state.threads.unshift(freshSim);
+    const thread = [...this.state.threads].reverse().find((item) => item.id.startsWith('simulator-'));
+    if (!thread) {
+      throw new Error('No simulator conversation exists yet. Start a test conversation before resetting it.');
     }
-    // Remove opt-out if Elena Vance opted out during an earlier simulation run
-    this.state.optOuts = this.state.optOuts.filter((o) => o.phone !== freshSim.customerPhone);
+    thread.status = 'bot_active';
+    thread.handoffReason = undefined;
+    thread.optedOut = false;
+    thread.draftFlow = undefined;
+    thread.messages = [];
+    thread.unreadCount = 0;
+    thread.internalNotes = [];
+    thread.summary = undefined;
+    thread.summaryUpdatedAt = undefined;
+    thread.lastCustomerMessageAt = new Date().toISOString();
+    thread.windowExpiresAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
+    this.state.optOuts = this.state.optOuts.filter((item) => item.phone !== thread.customerPhone);
     await this.commit();
     return this.getState();
   }

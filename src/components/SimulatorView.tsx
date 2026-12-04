@@ -3,7 +3,6 @@ import {
   CheckCheck,
   Download,
   Lock,
-  Play,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -15,46 +14,13 @@ import { ProductImage } from './ProductImage';
 
 interface SimulatorViewProps {
   workspace: WorkspaceState;
-  onSendMessage: (text: string, useAi: boolean) => Promise<void>;
+  onSendMessage: (text: string, useAi: boolean, threadId: string) => Promise<void>;
+  onCreateConversation: (customerName: string, customerPhone: string) => Promise<void>;
   onResetSimulator: () => Promise<void>;
   onOpenInbox: (threadId?: string) => void;
-  demoStepTrigger: number;
   sending: boolean;
   errorMessage: string | null;
 }
-
-const PORTFOLIO_DEMO_STEPS = [
-  {
-    title: '01. Opening Hours & Catalog FAQ',
-    customerText: 'What are your opening hours and how much is the Country Sourdough & Croissant Box?',
-    note: 'Demonstrates approved FAQ response + product pricing card without guessing.',
-  },
-  {
-    title: '02. Start Guided Order Journey',
-    customerText: 'I would like to place an order for Country Sourdough & Croissant Box',
-    note: 'Initiates structured multi-step order capture.',
-  },
-  {
-    title: '03. Choose Local Courier Delivery',
-    customerText: 'Local Delivery ($6)',
-    note: 'Captures fulfillment mode and prompts for quantity and delivery slot.',
-  },
-  {
-    title: '04. Set Quantity & Delivery Slot',
-    customerText: '2 boxes · Tomorrow 9:00 AM',
-    note: 'Parses item quantity, date, and requested delivery window.',
-  },
-  {
-    title: '05. Submit Order for Human Confirmation',
-    customerText: 'Confirm with Elena Vance — leave with lobby concierge',
-    note: 'Logs pending request REQ-xxxx in the Operator Inbox for human sign-off.',
-  },
-  {
-    title: '06. Trigger Human Handoff (Allergy Exception)',
-    customerText: 'Also, one colleague has a severe tree nut allergy — can we speak to a person to customize a platter?',
-    note: 'Detects severe allergy & human request; hands transcript directly to Maya Patel.',
-  },
-];
 
 function formatTime(iso: string): string {
   try {
@@ -67,73 +33,46 @@ function formatTime(iso: string): string {
 export function SimulatorView({
   workspace,
   onSendMessage,
+  onCreateConversation,
   onResetSimulator,
   onOpenInbox,
-  demoStepTrigger,
   sending,
   errorMessage,
 }: SimulatorViewProps) {
-  const simThread: ConversationThread =
-    workspace.threads.find((t) => t.id === 'thread-sim-live') || workspace.threads[0];
+  const simThread: ConversationThread | undefined =
+    [...workspace.threads].reverse().find((thread) => thread.id.startsWith('simulator-'));
 
   const [input, setInput] = useState('');
   const [useAi, setUseAi] = useState(false);
-  const [demoStepIndex, setDemoStepIndex] = useState(0);
-  const [autoPlaying, setAutoPlaying] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [simThread?.messages.length]);
 
-  useEffect(() => {
-    if (demoStepTrigger > 0) {
-      setDemoStepIndex(0);
-      setAutoPlaying(true);
-    }
-  }, [demoStepTrigger]);
-
-  useEffect(() => {
-    if (!autoPlaying) return;
-    if (demoStepIndex >= PORTFOLIO_DEMO_STEPS.length) {
-      setAutoPlaying(false);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      const step = PORTFOLIO_DEMO_STEPS[demoStepIndex];
-      await onSendMessage(step.customerText, false);
-      setDemoStepIndex((prev) => prev + 1);
-    }, 950);
-
-    return () => clearTimeout(timer);
-  }, [autoPlaying, demoStepIndex, onSendMessage]);
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !simThread) return;
     setInput('');
-    await onSendMessage(trimmed, useAi);
+    await onSendMessage(trimmed, useAi, simThread.id);
   };
 
-  const handleRunSingleStep = async () => {
-    if (sending || demoStepIndex >= PORTFOLIO_DEMO_STEPS.length) return;
-    const step = PORTFOLIO_DEMO_STEPS[demoStepIndex];
-    await onSendMessage(step.customerText, false);
-    setDemoStepIndex((prev) => prev + 1);
+  const handleCreateConversation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await onCreateConversation(customerName.trim(), customerPhone.trim());
   };
 
   const handleReset = async () => {
-    setAutoPlaying(false);
-    setDemoStepIndex(0);
     await onResetSimulator();
   };
 
   const handleExportTranscript = () => {
     if (!simThread) return;
     const lines = [
-      `# WhatsApp Business Assistant Demo Transcript`,
+      `# WhatsApp Business Assistant Test Transcript`,
       `Business: ${workspace.business.name}`,
       `Customer: ${simThread.customerName} (${simThread.customerPhone})`,
       `Thread Status: ${simThread.status}`,
@@ -149,7 +88,7 @@ export function SimulatorView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kestrel-whatsapp-demo-transcript.md`;
+    a.download = `kestrel-whatsapp-test-transcript.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -173,6 +112,34 @@ export function SimulatorView({
         : simThread?.status === 'human_active'
           ? `Human Active (${workspace.business.operatorName})`
           : 'Automated Assistant Active';
+
+  if (!simThread) {
+    return (
+      <div className="mx-auto w-full max-w-xl py-8">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Private test simulator</p>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950">Start a test conversation</h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Enter the test contact details yourself. This creates a local simulator conversation only; it does not send a WhatsApp message.
+          </p>
+          <form onSubmit={handleCreateConversation} className="mt-6 space-y-4">
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium text-slate-700">Customer name <span className="text-red-600">*</span></span>
+              <input required minLength={2} maxLength={120} value={customerName} onChange={(event) => setCustomerName(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium text-slate-700">Customer phone number <span className="text-red-600">*</span></span>
+              <input required type="tel" maxLength={30} value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700" />
+            </label>
+            {errorMessage && <p role="alert" className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2.5 text-sm text-red-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{errorMessage}</p>}
+            <button type="submit" disabled={sending} className="w-full rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50">
+              {sending ? 'Creating…' : 'Create test conversation'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -215,7 +182,7 @@ export function SimulatorView({
           <div className="bg-[#075E54] text-white px-5 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-full bg-emerald-900 border border-emerald-700 flex items-center justify-center font-bold text-sm shrink-0">
-                KB
+                {workspace.business.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
@@ -355,7 +322,7 @@ export function SimulatorView({
                     key={qr}
                     type="button"
                     disabled={sending}
-                    onClick={() => onSendMessage(qr, useAi)}
+                    onClick={() => onSendMessage(qr, useAi, simThread.id)}
                     className="px-3 py-1.5 text-xs font-medium bg-white text-emerald-900 border border-emerald-200 rounded-lg hover:bg-emerald-50 transition-colors disabled:opacity-50"
                   >
                     {qr}
@@ -410,68 +377,16 @@ export function SimulatorView({
           </form>
         </div>
 
-        {/* Right 5 cols: Portfolio Demo Player + Engine Mode + Flow Inspector */}
+        {/* Response controls and simulator state */}
         <div className="lg:col-span-5 flex flex-col gap-5">
-          {/* Portfolio Demo Walkthrough */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Portfolio Demo Script
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Replays a fictional order capture and live handoff to Maya Patel.
-                </p>
-              </div>
-              <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
-                {Math.min(demoStepIndex, PORTFOLIO_DEMO_STEPS.length)}/{PORTFOLIO_DEMO_STEPS.length}
-              </span>
-            </div>
-
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {PORTFOLIO_DEMO_STEPS.map((step, idx) => {
-                const done = idx < demoStepIndex;
-                const current = idx === demoStepIndex;
-                return (
-                  <div
-                    key={step.title}
-                    className={`px-3.5 py-2.5 text-xs ${
-                      current ? 'bg-emerald-50/70' : done ? 'bg-slate-50/70 text-slate-500' : 'bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`font-medium ${current ? 'text-emerald-900' : 'text-slate-800'}`}>
-                        {step.title}
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-500 shrink-0">
-                        {done ? 'Sent' : current ? 'Next' : 'Queued'}
-                      </span>
-                    </div>
-                    <p className="text-slate-600 mt-0.5">{step.note}</p>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={sending || autoPlaying || demoStepIndex >= PORTFOLIO_DEMO_STEPS.length}
-                onClick={handleRunSingleStep}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5" />
-                {demoStepIndex >= PORTFOLIO_DEMO_STEPS.length ? 'Demo Complete' : 'Send Next Step'}
-              </button>
-              <button
-                type="button"
-                disabled={sending || demoStepIndex >= PORTFOLIO_DEMO_STEPS.length}
-                onClick={() => setAutoPlaying((prev) => !prev)}
-                className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
-              >
-                {autoPlaying ? 'Pause Auto-Play' : 'Auto-Play All'}
-              </button>
-            </div>
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <h2 className="text-sm font-semibold text-slate-900">Test data stays explicit</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              This simulator uses the customer name and phone number you entered. It does not create sample products, FAQs, or customer records, and it never sends messages to WhatsApp.
+            </p>
+            <button type="button" onClick={() => onOpenInbox(simThread.id)} className="mt-4 inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
+              <UserCheck className="h-3.5 w-3.5" /> Open this test conversation in Inbox
+            </button>
           </section>
 
           {/* Response Engine & Quick Customer Triggers */}
@@ -526,7 +441,7 @@ export function SimulatorView({
                     key={trigger.label}
                     type="button"
                     disabled={sending}
-                    onClick={() => onSendMessage(trigger.text, useAi)}
+                    onClick={() => onSendMessage(trigger.text, useAi, simThread.id)}
                     className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 transition-colors disabled:opacity-50"
                   >
                     {trigger.label}

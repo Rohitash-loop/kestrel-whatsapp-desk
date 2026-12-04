@@ -41,20 +41,22 @@ export function KnowledgeView({
   const [showAddProduct, setShowAddProduct] = useState(false);
 
   // Add FAQ state
-  const [newFaqCat, setNewFaqCat] = useState<FaqCategory>('policies');
+  const [newFaqCat, setNewFaqCat] = useState<FaqCategory | ''>('');
   const [newFaqQ, setNewFaqQ] = useState('');
   const [newFaqA, setNewFaqA] = useState('');
   const [newFaqKeywords, setNewFaqKeywords] = useState('');
-  const [newFaqApproved, setNewFaqApproved] = useState(true);
+  const [newFaqApproved, setNewFaqApproved] = useState(false);
+  const [faqError, setFaqError] = useState<string | null>(null);
 
   // Add Product state
   const [prodName, setProdName] = useState('');
-  const [prodCat, setProdCat] = useState<ProductItem['category']>('bakery');
-  const [prodPrice, setProdPrice] = useState('24');
-  const [prodUnit, setProdUnit] = useState('each');
+  const [prodCat, setProdCat] = useState<ProductItem['category'] | ''>('');
+  const [prodPrice, setProdPrice] = useState('');
+  const [prodUnit, setProdUnit] = useState('');
   const [prodDesc, setProdDesc] = useState('');
-  const [prodLead, setProdLead] = useState('Same-day pickup');
-  const [prodAllergens, setProdAllergens] = useState('Wheat, dairy');
+  const [prodLead, setProdLead] = useState('');
+  const [prodAllergens, setProdAllergens] = useState('');
+  const [productError, setProductError] = useState<string | null>(null);
 
   const filteredFaqs = workspace.faqs.filter((f) => {
     const matchesCat = catFilter === 'all' || f.category === catFilter;
@@ -69,39 +71,56 @@ export function KnowledgeView({
 
   const handleCreateFaq = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newFaqQ.trim() || !newFaqA.trim()) return;
-    await onAddFaq({
-      category: newFaqCat,
-      question: newFaqQ.trim(),
-      approvedAnswer: newFaqA.trim(),
-      keywords: newFaqKeywords
-        .split(',')
-        .map((k) => k.trim())
-        .filter(Boolean),
-      approved: newFaqApproved,
-    });
-    setNewFaqQ('');
-    setNewFaqA('');
-    setNewFaqKeywords('');
-    setShowAddFaq(false);
+    if (!newFaqCat || !newFaqQ.trim() || !newFaqA.trim()) return;
+    setFaqError(null);
+    try {
+      await onAddFaq({
+        category: newFaqCat,
+        question: newFaqQ.trim(),
+        approvedAnswer: newFaqA.trim(),
+        keywords: newFaqKeywords
+          .split(',')
+          .map((k) => k.trim())
+          .filter(Boolean),
+        approved: newFaqApproved,
+      });
+      setNewFaqQ('');
+      setNewFaqA('');
+      setNewFaqKeywords('');
+      setNewFaqCat('');
+      setNewFaqApproved(false);
+      setShowAddFaq(false);
+    } catch (error) {
+      setFaqError(error instanceof Error ? error.message : 'Could not save this FAQ.');
+    }
   };
 
   const handleCreateProduct = async (e: FormEvent) => {
     e.preventDefault();
     const numericPrice = parseFloat(prodPrice);
-    if (!prodName.trim() || Number.isNaN(numericPrice) || numericPrice <= 0) return;
-    await onAddProduct({
-      name: prodName.trim(),
-      category: prodCat,
-      price: numericPrice,
-      unit: prodUnit.trim() || 'each',
-      description: prodDesc.trim() || 'Freshly prepared to order.',
-      leadTime: prodLead.trim() || 'Same-day pickup',
-      allergens: prodAllergens.trim() || 'Ask staff',
-    });
-    setProdName('');
-    setProdDesc('');
-    setShowAddProduct(false);
+    if (!prodName.trim() || !prodCat || !prodUnit.trim() || Number.isNaN(numericPrice) || numericPrice <= 0) return;
+    setProductError(null);
+    try {
+      await onAddProduct({
+        name: prodName.trim(),
+        category: prodCat,
+        price: numericPrice,
+        unit: prodUnit.trim(),
+        description: prodDesc.trim(),
+        leadTime: prodLead.trim(),
+        allergens: prodAllergens.trim(),
+      });
+      setProdName('');
+      setProdCat('');
+      setProdPrice('');
+      setProdUnit('');
+      setProdDesc('');
+      setProdLead('');
+      setProdAllergens('');
+      setShowAddProduct(false);
+    } catch (error) {
+      setProductError(error instanceof Error ? error.message : 'Could not save this product.');
+    }
   };
 
   return (
@@ -112,7 +131,7 @@ export function KnowledgeView({
             {workspace.business.name} · {workspace.faqs.filter((f) => f.approved).length} Approved FAQs · {workspace.products.length} Catalog Items
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-1">
-            Approved FAQs &amp; Fictional Catalog
+            Approved FAQs &amp; Business Catalog
           </h1>
         </div>
 
@@ -191,14 +210,17 @@ export function KnowledgeView({
               className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
             >
               <h2 className="text-sm font-semibold text-slate-900">New FAQ Knowledge Entry</h2>
+              {faqError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{faqError}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
                   <select
                     value={newFaqCat}
-                    onChange={(e) => setNewFaqCat(e.target.value as FaqCategory)}
+                    required
+                    onChange={(e) => setNewFaqCat(e.target.value as FaqCategory | '')}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                   >
+                    <option value="">Select a category</option>
                     <option value="hours">Opening Hours</option>
                     <option value="products">Products</option>
                     <option value="delivery">Delivery</option>
@@ -215,7 +237,7 @@ export function KnowledgeView({
                     type="text"
                     value={newFaqKeywords}
                     onChange={(e) => setNewFaqKeywords(e.target.value)}
-                    placeholder="parking, bike rack, transit"
+                    placeholder="Optional terms, separated by commas"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
@@ -227,7 +249,7 @@ export function KnowledgeView({
                   required
                   value={newFaqQ}
                   onChange={(e) => setNewFaqQ(e.target.value)}
-                  placeholder="Is there customer parking near 418 Alder Street?"
+                  placeholder="Enter a customer question"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
@@ -275,7 +297,9 @@ export function KnowledgeView({
           <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
             {filteredFaqs.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">
-                No FAQs match your search. Clear filters or add a new approved FAQ.
+                {workspace.faqs.length === 0
+                  ? 'No FAQs have been added. Add a verified question and answer when you are ready.'
+                  : 'No FAQs match your search. Clear filters or add a new FAQ.'}
               </div>
             ) : (
               filteredFaqs.map((faq) => (
@@ -325,7 +349,7 @@ export function KnowledgeView({
         <div className="space-y-5">
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm text-slate-600">
-              Fictional products and weekend experiences used in WhatsApp rich cards and order/booking journeys.
+              Only products and services you enter are shown to your customers.
             </p>
             <button
               type="button"
@@ -343,6 +367,7 @@ export function KnowledgeView({
               className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
             >
               <h2 className="text-sm font-semibold text-slate-900">Add Catalog Product or Service</h2>
+              {productError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{productError}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">Item Name</label>
@@ -351,17 +376,19 @@ export function KnowledgeView({
                     required
                     value={prodName}
                     onChange={(e) => setProdName(e.target.value)}
-                    placeholder="Rosemary Olive Oil Focaccia Slab"
+                    placeholder="Enter a product or service name"
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Category</label>
                   <select
+                    required
                     value={prodCat}
-                    onChange={(e) => setProdCat(e.target.value as ProductItem['category'])}
+                    onChange={(e) => setProdCat(e.target.value as ProductItem['category'] | '')}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
                   >
+                    <option value="">Select a category</option>
                     <option value="bakery">Bakery</option>
                     <option value="roastery">Roastery</option>
                     <option value="catering">Catering</option>
@@ -383,9 +410,10 @@ export function KnowledgeView({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Unit</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Unit <span className="text-red-600">*</span></label>
                   <input
                     type="text"
+                    required
                     value={prodUnit}
                     onChange={(e) => setProdUnit(e.target.value)}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
@@ -438,7 +466,15 @@ export function KnowledgeView({
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {workspace.products.map((prod) => (
+            {workspace.products.length === 0 ? (
+              <div className="md:col-span-2 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+                <h2 className="text-base font-semibold text-slate-900">Your catalog is empty</h2>
+                <p className="mt-1 text-sm text-slate-600">Add your own products or services to make them available to the assistant.</p>
+                <button type="button" onClick={() => setShowAddProduct(true)} className="mt-4 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-900">
+                  Add product or service
+                </button>
+              </div>
+            ) : workspace.products.map((prod) => (
               <article
                 key={prod.id}
                 className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col sm:flex-row"
