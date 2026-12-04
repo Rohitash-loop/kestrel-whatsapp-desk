@@ -377,10 +377,10 @@ export function BusinessProfileView({
                 onChange={(value) => updateBusiness('whatsappNumber', value)}
               />
             </Field>
-            {textInput('wabaId', 'WhatsApp Business Account ID', { required: true, maxLength: 128 })}
-            {textInput('phoneNumberId', 'WhatsApp Phone Number ID', { required: true, maxLength: 128 })}
+            {textInput('wabaId', 'WhatsApp Business Account ID', { maxLength: 128 })}
+            {textInput('phoneNumberId', 'WhatsApp Phone Number ID', { maxLength: 128 })}
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
-              WhatsApp IDs are not generated for you. Enter the identifiers from your Meta Business account. The platform will not send messages until the required server-side integration credentials are configured.
+              These IDs are optional during setup. Add the identifiers from your Meta Business account when available. WhatsApp integration requires the server-side access token and phone number ID.
             </div>
           </section>
         )}

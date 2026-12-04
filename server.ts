@@ -84,8 +84,6 @@ function validateProfilePayload(value: unknown, ownerId: string): {
     ['operatorName', 'Business operator name', 120],
     ['operatorRole', 'Operator designation', 120],
     ['whatsappNumber', 'Business WhatsApp number', 30],
-    ['wabaId', 'WhatsApp Business Account ID', 128],
-    ['phoneNumberId', 'WhatsApp Phone Number ID', 128],
   ];
   const values: Record<string, string> = {};
   for (const [key, label, maxLength] of requiredTextFields) {
@@ -116,10 +114,14 @@ function validateProfilePayload(value: unknown, ownerId: string): {
   let websiteUrl: string;
   let deliveryInfo: string;
   let logoUrl: string;
+  let wabaId: string;
+  let phoneNumberId: string;
   try {
     websiteUrl = optionalText('websiteUrl', 'Website URL', 500) || '';
     deliveryInfo = optionalText('deliveryInfo', 'Delivery information', 1000) || '';
     logoUrl = optionalText('logoUrl', 'Business logo URL', 1000) || '';
+    wabaId = optionalText('wabaId', 'WhatsApp Business Account ID', 128) || '';
+    phoneNumberId = optionalText('phoneNumberId', 'WhatsApp Phone Number ID', 128) || '';
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Optional business details are invalid.' };
   }
@@ -158,8 +160,8 @@ function validateProfilePayload(value: unknown, ownerId: string): {
       operatorName: values.operatorName,
       operatorRole: values.operatorRole,
       whatsappNumber: values.whatsappNumber,
-      wabaId: values.wabaId,
-      phoneNumberId: values.phoneNumberId,
+      wabaId,
+      phoneNumberId,
       logoUrl,
       tagline: '',
       websiteUrl,

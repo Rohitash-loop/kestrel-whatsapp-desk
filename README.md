@@ -27,7 +27,7 @@ Email/password sign-in, account creation, email confirmation, and password reset
 
 The logo upload bucket is created by the onboarding migration. It accepts PNG, JPEG, or WebP images up to 3 MB, with storage policies limiting uploads to the authenticated user's folder. Apply the migration before deploying the onboarding UI.
 
-For Meta integration, set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_ACCESS_TOKEN` as server-only environment variables. Each workspace enters its own WhatsApp Business Account ID and phone-number ID in onboarding; no credential is generated or exposed by the API. Outbound delivery remains unavailable when the server access token or workspace phone-number ID is missing.
+For Meta integration, set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_ACCESS_TOKEN` as server-only environment variables. WhatsApp Business Account ID and phone-number ID are optional during onboarding and can be added later; no credential is generated or exposed by the API. Webhook routing and outbound delivery require a configured workspace phone-number ID, and outbound delivery also requires the server access token.
 
 ## Deploy to Vercel
 
