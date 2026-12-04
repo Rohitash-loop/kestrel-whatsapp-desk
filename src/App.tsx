@@ -11,7 +11,7 @@ import { JourneysApiView } from './components/JourneysApiView';
 import { KnowledgeView } from './components/KnowledgeView';
 import { SimulatorView } from './components/SimulatorView';
 import { TopBar, WorkspaceTab } from './components/TopBar';
-import { apiFetch, isSupabaseConfigured, supabase } from './lib/supabase';
+import { apiFetch, isSupabaseConfigured, parseApiResponse, supabase } from './lib/supabase';
 import {
   BusinessProfile,
   ConversationPriority,
@@ -100,7 +100,7 @@ export default function App() {
     try {
       setLoadError(null);
       const res = await apiFetch('/api/state');
-      const data = (await res.json()) as WorkspaceState & { error?: unknown };
+      const data = await parseApiResponse<WorkspaceState & { error?: unknown }>(res);
       if (!res.ok) {
         const message = data && typeof data.error === 'string'
           ? data.error
@@ -125,7 +125,7 @@ export default function App() {
     setLoadError(null);
     try {
       const response = await apiFetch('/api/onboarding');
-      const data = await response.json();
+      const data = await parseApiResponse<OnboardingProfile & { error?: string }>(response);
       if (!response.ok) throw new Error(data.error || `Failed to load account profile (${response.status}).`);
       const profile = data as OnboardingProfile;
       setOnboarding(profile);
@@ -196,7 +196,10 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ customerName, customerPhone }),
       });
-      const data = await response.json();
+      const data = await parseApiResponse<{
+        error?: string;
+        state?: WorkspaceState;
+      }>(response);
       if (!response.ok) throw new Error(data.error || 'Could not create the test conversation.');
       setWorkspace(data.state as WorkspaceState);
       showToast('Test conversation created.');
@@ -238,7 +241,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ personal, business }),
     });
-    const data = await response.json();
+    const data = await parseApiResponse<{
+      error?: string;
+      profile?: OnboardingProfile;
+      state?: WorkspaceState;
+    }>(response);
     if (!response.ok) throw new Error(data.error || 'Could not save your business profile.');
     setOnboarding(data.profile as OnboardingProfile);
     setWorkspace(data.state as WorkspaceState);
